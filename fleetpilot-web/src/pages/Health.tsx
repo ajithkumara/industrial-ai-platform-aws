@@ -14,6 +14,7 @@ import { serviceStatus } from "@/lib/metrics";
 import { cn } from "@/lib/utils";
 import { DeviceLimitNotice } from "@/components/shared/DeviceLimitNotice";
 import type { DiagnosticEvent, Vehicle } from "@/types";
+import { alarmLabel } from "@/lib/alarms";
 
 type HealthRow = { v: Vehicle; score: number; issues: string[]; activeCodes: DiagnosticEvent[] };
 
@@ -30,6 +31,48 @@ export function healthScore(v: Vehicle, diags: DiagnosticEvent[]) {
 }
 
 export default function HealthPage() {
+  const { mode } = useFleet();
+  return mode === "live" ? <LiveHealth /> : <DemoHealth />;
+}
+
+/**
+ * Live accounts: only what the tracker actually reports. No health score, voltage or fault-code
+ * figures are shown, because the MP91 never sends them (a "0 low battery" would falsely look like a check).
+ */
+function LiveHealth() {
+  const { s, fmt } = useFleet();
+  const nav = useNavigate();
+  const vs = s.vehicles.filter((v) => !v.archived);
+  const alarmsOf = (v: Vehicle) => v.alarms ?? [];
+  const notReporting = vs.filter((v) => v.freshness === "stale" || v.freshness === "offline" || v.freshness === "error");
+  const trackerLow = vs.filter((v) => v.batteryPct != null && v.batteryPct <= 20);
+  const vehBattFlag = vs.filter((v) => alarmsOf(v).includes("vehicle_battery_low"));
+  const withAlarms = vs.filter((v) => alarmsOf(v).length > 0);
+  const cols: Column<Vehicle>[] = [
+    { key: "v", header: "Vehicle", cell: (v) => <div className="font-medium">{v.name}</div>, sortValue: (v) => v.name },
+    { key: "st", header: "Status", cell: (v) => <VehicleStatusBadge status={v.status} freshness={v.freshness} />, sortValue: (v) => v.freshness ?? "" },
+    { key: "last", header: "Last message", cell: (v) => (v.lastContact ? fmt.relative(v.lastContact) : "never"), sortValue: (v) => v.lastContact ?? "" },
+    { key: "gps", header: "GPS fix", cell: (v) => (v.gpsValid === false ? <Badge variant="warning">No fix</Badge> : <span className="text-xs text-muted-foreground">OK</span>) },
+    { key: "tb", header: "Tracker battery", cell: (v) => (v.batteryPct != null ? <span className={v.batteryPct <= 20 ? "font-medium text-red-600" : ""}>{v.batteryPct}%</span> : "—"), sortValue: (v) => v.batteryPct ?? -1, align: "right" },
+    { key: "vb", header: "Vehicle 12 V battery", cell: (v) => (alarmsOf(v).includes("vehicle_battery_low") ? <Badge variant="destructive">Low (tracker alarm)</Badge> : <span className="text-xs text-muted-foreground">no low-battery alarm</span>) },
+    { key: "al", header: "Device alarms", cell: (v) => { const a = alarmsOf(v).filter((x) => x !== "vehicle_battery_low"); return a.length ? <div className="flex flex-wrap gap-1">{a.map((x) => <Badge key={x} variant="destructive">{alarmLabel(x)}</Badge>)}</div> : <span className="text-xs text-muted-foreground">none</span>; } },
+  ];
+  return (
+    <>
+      <PageHeader title="Vehicle Health" description="What your trackers report about themselves and the vehicle. Nothing here is estimated." />
+      <DeviceLimitNotice>Your tracker (Mictrack MP91) does not read engine fault codes, engine temperature or battery voltage, so there is no health score. For the vehicle's 12 V battery it only raises a yes/no “battery low” alarm, it cannot measure how healthy the battery is. A CAN-capable OBD device will unlock real diagnostics.</DeviceLimitNotice>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiCard label="Not reporting" value={String(notReporting.length)} sub="stale, offline or device error" icon={WifiOff} tone={notReporting.length ? "destructive" : "success"} />
+        <KpiCard label="Device alarms" value={String(withAlarms.length)} sub="vehicles with an active alarm" icon={AlertTriangle} tone={withAlarms.length ? "destructive" : "success"} />
+        <KpiCard label="Vehicle battery-low alarm" value={String(vehBattFlag.length)} sub="tracker flag only, not a voltage test" icon={BatteryWarning} tone={vehBattFlag.length ? "warning" : "default"} />
+        <KpiCard label="Tracker battery ≤ 20%" value={String(trackerLow.length)} sub="tracker’s own backup battery" icon={BatteryWarning} tone={trackerLow.length ? "warning" : "default"} />
+      </div>
+      <section className="mt-5"><h3 className="mb-2 text-sm font-semibold">Devices</h3><DataTable rows={vs} columns={cols} rowKey={(v) => v.id} onRowClick={(v) => nav(`/vehicles/${v.id}`)} exportName="device-health" pageSize={15} dense searchKeys={(v) => v.name} /></section>
+    </>
+  );
+}
+
+function DemoHealth() {
   const { s, fmt } = useFleet();
   const nav = useNavigate();
   const [maint, setMaint] = React.useState<string | undefined>();
