@@ -111,11 +111,16 @@ def process(event, context):
         result["swept_alerts"] = sweep_device_alerts()   # once per invocation (= once a minute)
     except Exception as e:
         print(json.dumps({"sweep_error": str(e)}))
+    # Extra passes only while data is flowing (a vehicle is driving: the edge uploads every 10 s).
+    # Parked fleets upload a heartbeat file every ~20 min, so most minutes end after one pass:
+    # Lambda time and S3 requests drop ~75 % with no effect on freshness while driving.
     for _ in range(PASSES - 1):
+        if not result.get("changed"):
+            break
         if context is not None and context.get_remaining_time_in_millis() < (PASS_SECONDS + 12) * 1000:
             break
         time.sleep(PASS_SECONDS)
-        result = _process_once(event, context)
+        result = {**_process_once(event, context), "swept_alerts": result.get("swept_alerts", 0)}
     return result
 
 
@@ -123,11 +128,12 @@ BACKLOG_DAYS = int(os.environ.get("BACKLOG_DAYS", "7"))      # hourly sweep wind
 
 
 def _days_to_scan(now, event):
-    """Today and yesterday on every pass. Once an hour (and on demand with {"backlog": true}) also
-    sweep the last BACKLOG_DAYS, so files uploaded late (edge server down, tracker offline for days)
-    are never skipped. Hourly keeps S3 LIST requests (and cost) flat."""
+    """Today on every pass; yesterday too during the first hour after midnight UTC (files that
+    were still in flight at midnight). Once an hour (and on demand with {"backlog": true}) sweep
+    the last BACKLOG_DAYS, so files uploaded late (edge server down, tracker offline for days) are
+    never skipped. Each scanned day = one S3 LIST, so this keeps requests (and cost) flat."""
     hourly = now.minute == 0 and now.second < PASS_SECONDS
-    days = BACKLOG_DAYS if (hourly or event.get("backlog") is True) else 2
+    days = BACKLOG_DAYS if (hourly or event.get("backlog") is True) else (2 if now.hour == 0 else 1)
     return [now.date() - timedelta(days=d) for d in range(days - 1, -1, -1)]
 
 

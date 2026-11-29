@@ -71,6 +71,7 @@ resource "aws_dynamodb_table" "fleet" {
   point_in_time_recovery {
     enabled = true # customer/account data: recoverable to any second in the last 35 days
   }
+  deletion_protection_enabled = true # a `terraform destroy` or console click cannot drop customer accounts
   # Live-position and "someone is watching" items expire on their own (DEVICE#<id> / LIVE and WATCH).
   ttl {
     attribute_name = "ttl"

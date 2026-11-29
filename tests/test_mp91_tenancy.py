@@ -117,7 +117,8 @@ def test_late_raw_files_from_older_days_are_swept(env):
 
 def test_backlog_window_is_hourly_only(env):
     from datetime import datetime, timezone
-    assert len(env._days_to_scan(datetime(2026, 11, 24, 10, 30, 5, tzinfo=timezone.utc), {})) == 2
+    assert len(env._days_to_scan(datetime(2026, 11, 24, 10, 30, 5, tzinfo=timezone.utc), {})) == 1
+    assert len(env._days_to_scan(datetime(2026, 11, 24, 0, 30, 5, tzinfo=timezone.utc), {})) == 2   # just after midnight
     assert len(env._days_to_scan(datetime(2026, 11, 24, 11, 0, 3, tzinfo=timezone.utc), {})) == env.BACKLOG_DAYS
 
 
@@ -212,3 +213,18 @@ def test_email_hourly_limit(env, monkeypatch):
     st = {"email": {"enabled": True, "to": ["owner@example.com"]}}
     al = [{"time": "2026-11-24T10:00:00+00:00", "vehicle_name": "My car", "title": "t", "message": "m"}]
     assert [env.email_alerts("ajith", st, al) for _ in range(4)] == [1, 1, 0, 0]
+
+
+def test_extra_passes_only_while_data_flows(env, monkeypatch):
+    calls = []
+    monkeypatch.setattr(env, "PASS_SECONDS", 0)
+    monkeypatch.setattr(env, "PASSES", 4)
+    monkeypatch.setattr(env, "sweep_device_alerts", lambda: 0)
+    seq = iter([{"changed": 0}])
+    monkeypatch.setattr(env, "_process_once", lambda e, c: (calls.append(1), next(seq))[1])
+    env.process({}, None)
+    assert len(calls) == 1                                  # parked: one pass
+    calls.clear(); seq = iter([{"changed": 1}, {"changed": 1}, {"changed": 0}, {"changed": 1}])
+    monkeypatch.setattr(env, "_process_once", lambda e, c: (calls.append(1), next(seq))[1])
+    env.process({}, None)
+    assert len(calls) == 3                                  # driving: keeps going until data stops

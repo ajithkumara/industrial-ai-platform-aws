@@ -531,6 +531,9 @@ module "mp91_tracking" {
   email_domain          = var.alert_email_domain
   email_test_recipients = var.alert_email_test_recipients
 
+  # Pipeline alarms go to the same confirmed SNS topic as the edge-server alarms.
+  alarm_topic_arn = module.edge_server.alarm_topic_arn
+
   tags = {
     Project     = "industrial-ai-platform"
     Environment = "dev-stage1"

@@ -41,3 +41,9 @@ variable "email_test_recipients" {
   type        = list(string)
   default     = []
 }
+
+variable "alarm_topic_arn" {
+  description = "SNS topic for pipeline alarms (the edge server's alarm topic). Blank = no monitoring alarms."
+  type        = string
+  default     = ""
+}
